@@ -260,18 +260,26 @@ keeps no user lists, roles or passwords of its own.
 | Remote researcher | Per-collection approval | `open` items in the approved collections only |
 | Public | | Nothing here; uses BlackLight |
 
-How CollectionViewer connects depends on what the Security Request System
-offers (see open questions). In order of preference:
+**Connection: the sign-in carries the permissions.** When a user signs in
+through the Security Request System, the sign-in response itself tells
+CollectionViewer their roles and approved collections (as SAML attributes or
+OpenID Connect claims, whichever the system uses). CollectionViewer reads
+them at every sign-in and keeps them only for the session, so:
 
-1. **Single sign-on with attributes:** the sign-in response carries the user's
-   roles and approved collections (SAML attributes or OpenID Connect claims).
-   Simplest, and permissions are current at every sign-in.
-2. **Sign-in plus a lookup:** single sign-on identifies the user, then
-   CollectionViewer queries the Security Request System (API or database view)
-   for their roles and collections, and caches the answer for a few minutes.
-3. **Scheduled sync:** a nightly copy of permissions into CollectionViewer.
-   Used only if neither of the above is possible, since a revoked permission
-   would last until the next sync.
+- there is no separate permissions lookup, sync job or copy of user data;
+- a role or approval granted or removed in the Security Request System takes
+  effect at the user's next sign-in, and sessions are kept short (a few hours)
+  so a removed approval does not linger;
+- the audit log records the identity and roles exactly as the sign-in gave them.
+
+What has to be agreed with the Security Request System's maintainers:
+
+| Item | Proposed |
+| --- | --- |
+| User identifier | The stable campus ID, not the email address |
+| Roles | `collectionviewer-staff`, `collectionviewer-readingroom`, `collectionviewer-remote` |
+| Approved collections | A list of collection identifiers for remote researchers (the ArchivesSpace resource identifiers, so both systems use the same names) |
+| Approval end date | Included where the system records one, so access stops on that date even mid-session |
 
 Rules:
 
@@ -279,7 +287,7 @@ Rules:
 - Facet counts and related-item lists are computed after filtering, so a count of 1 never points to a hidden item.
 - Every view of a restricted item by staff, and every change to a restriction, is written to the audit log, with the user identity from the Security Request System.
 - Attendee and correspondent email addresses are hidden from researchers unless a collection's policy allows them.
-- When a remote researcher's approval ends in the Security Request System, their access ends at their next request (options 1 and 2).
+- When a remote researcher's approval ends in the Security Request System, their access ends at their next sign-in, or on its end date if the sign-in carries one.
 
 ## Archivist workflow
 
@@ -339,7 +347,7 @@ the database moves with a dump and restore. The move is a phase of its own.
 - [ ] Which upstream ePADD release is the fork based on, and how often is it updated from upstream? (The reader is built against it; first task of phase 1.)
 - [ ] Should the reader go on its own branch of the fork, or into the fork's main line so it ships with every ePADD build UNI makes?
 - [ ] Can ePADD labels carry reading-room and remote access levels, or are those set in CollectionViewer for email too?
-- [ ] How does the Security Request System expose permissions: attributes in the single sign-on response, an API or database view, or only through its own screens?
+- [ ] Does the Security Request System sign in with SAML or OpenID Connect, and can it send the attribute names, roles and collection identifiers proposed under [Access](#access)?
 - [ ] Can the Security Request System record per-collection approvals for remote researchers, and who grants them?
 - [ ] Who requests the CollectionViewer reader account in Preservica through the Security Request System, and which security tags it may see?
 - [ ] Is the storage holding Preservica's access copies near-line or faster, as the Content API download requires?
