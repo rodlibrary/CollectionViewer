@@ -107,7 +107,8 @@ its files are renamed or normalized. So CollectionViewer does not parse it
 directly. Instead:
 
 1. A small **ePADD reader** command is added to UNI's ePADD fork,
-   [rodlibrary/ePADD](https://github.com/rodlibrary/ePADD). It opens the
+   [rodlibrary/ePADD](https://github.com/rodlibrary/ePADD), which is based on
+   the ePADD 11.1.6 release and builds with Java 11, Maven and Ant. It opens the
    package the way the Delivery Module does and writes JSON lines: messages,
    attachments, labels, correspondents (the address book) and entities.
 2. Living in the fork, it is built and released with the same ePADD code that
@@ -344,7 +345,7 @@ the database moves with a dump and restore. The move is a phase of its own.
 
 ## Open questions
 
-- [ ] Which upstream ePADD release is the fork based on, and how often is it updated from upstream? (The reader is built against it; first task of phase 1.)
+- [ ] How often is the fork (based on ePADD 11.1.6) updated from upstream ePADD? The reader's tests should run at each update.
 - [ ] Should the reader go on its own branch of the fork, or into the fork's main line so it ships with every ePADD build UNI makes?
 - [ ] Can ePADD labels carry reading-room and remote access levels, or are those set in CollectionViewer for email too?
 - [ ] Does the Security Request System sign in with SAML or OpenID Connect, and can it send the attribute names, roles and collection identifiers proposed under [Access](#access)?
