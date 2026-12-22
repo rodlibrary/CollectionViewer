@@ -117,7 +117,7 @@ directly. Instead:
 3. The original package is preserved in Preservica unchanged; the JSON is a
    derivative that can be regenerated.
 
-The fork's code shows this is a small addition rather than a new parser:
+A first version is in [rodlibrary/ePADD pull request #1](https://github.com/rodlibrary/ePADD/pull/1) (`edu.stanford.epadd.collectionviewer.DeliveryExport`, documented in `docs/collectionviewer-export.md` there); it still needs a build and a test against a real package. It uses these parts of the fork:
 
 | Need | Already in the fork |
 | --- | --- |
