@@ -62,6 +62,10 @@ The built-in collection is invented: a hydrologist's calendar for 2018–2021, w
 - LCSH subjects come from a small keyword rule set; they are suggestions for archivist review.
 - Masking happens in the browser. A public deployment must leave restricted items out entirely.
 
+## Server version
+
+The plan for a server version (sign-in, server-side restrictions, processing screens, large mailboxes, on the same stack as BlackLight) is in [docs/server-design.md](docs/server-design.md).
+
 ## Relationship to BlackLight
 
 In the plan proposed for [BlackLight](https://github.com/rodlibrary/BlackLight) (`docs/calendar-collections.md`, pull request #39), BlackLight indexes each processed collection as a public collection record and hands visitors off to CollectionViewer to browse it, the way email archives hand off to ePADD Discovery. CollectionViewer stays the item-level tool, where restrictions are reviewed, and is planned to export the reviewed public batch that BlackLight ingests.
