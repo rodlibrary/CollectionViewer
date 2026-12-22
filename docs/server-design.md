@@ -1,6 +1,6 @@
 # Server version (design)
 
-Draft for review, December 2026.
+Draft for review, December 2026. Decisions recorded 22 December 2026.
 
 The server version turns the browser prototype (`index.html`) into a service
 that archivists use to process born-digital collections and that researchers
@@ -14,6 +14,17 @@ Python ingest, Apache Solr, and Blacklight 9 on Rails. It is a **separate
 deployment** with sign-in and its own Solr core, because it holds restricted
 material. BlackLight stays public and receives only the reviewed public batch
 described in its `docs/calendar-collections.md`.
+
+## Decisions
+
+| Question | Decision | Effect on the design |
+| --- | --- | --- |
+| Users | Staff, reading-room researchers and remote researchers | All three roles in [Access](#access) are built; remote access is approved per collection |
+| Hosting | Campus server first, then AWS alongside BlackLight's S3 and IIIF | Everything runs in containers with no campus-only dependencies (see [Deployment](#deployment)) |
+| Sign-in | UNI single sign-on | SAML sign-in for every role; no local passwords |
+| Stack | Whatever is best long term and for performance | Blacklight 9 on Rails for the web app, Python for processing (see [Stack](#stack)) |
+| Email | ePADD's processed output | Restrictions on email are decided once, in ePADD (see [Reading the sources](#reading-the-sources)) |
+| Retention | Long term | Preservica holds every file; CollectionViewer keeps its database and index, and only a cache of access copies (see [Files and Preservica](#files-and-preservica)) |
 
 ## At a glance
 
@@ -30,7 +41,7 @@ flowchart LR
   end
   subgraph Store
     DB[(PostgreSQL<br/>record of truth)]
-    FS[(File storage<br/>S3 or local)]
+    FS[(Cache of Preservica<br/>access copies)]
     S[(Solr core<br/>search index)]
   end
   subgraph Web["Web app (Blacklight 9, Rails)"]
@@ -44,7 +55,7 @@ flowchart LR
   U --> I
   I --> T --> DB
   I --> X --> DB
-  I --> FS
+  P -- access copies --> FS
   DB --> S
   A <--> DB
   S --> F --> R
@@ -65,7 +76,7 @@ browser.
 | Previews | Convert Word, Excel and PowerPoint to PDF for viewing | LibreOffice, headless |
 | Suggestions | LCSH heading suggestions; personal-data flags (emails, phone numbers, ID numbers) | Prototype keyword rules plus an indexing tool such as Annif later; Presidio, as in IQViewer |
 | PostgreSQL | Items, people, headings, restrictions, review states, audit log. Solr is rebuilt from it | Data model below |
-| File storage | Working copies, attachments, previews. Originals stay in Preservica | S3 (as BlackLight's digital assets) or local disk |
+| Files | Preservica holds originals and access copies; CollectionViewer keeps a cache that can be emptied and refilled | Preservica Entity API (see [Files and Preservica](#files-and-preservica)) |
 | Solr core | Full text, facets, bento counts per source, related-item queries | BlackLight's configset as a starting point |
 | Processing screens | Archivist workflow (below) | New |
 | Researcher interface | Bento results, facets, source lists, records, related items, person summaries, dashboard | Prototype design as Blacklight views and components; the bento view is custom |
@@ -77,11 +88,67 @@ browser.
 | --- | --- | --- |
 | Outlook `.pst`/`.ost` | [libpff](https://github.com/libyal/libpff) (Python bindings `pypff`) | Calendar folders converted to iCalendar first, with the mapping in the CalendarViewer README; mail folders to messages. libpff is labelled experimental by its author; test against donor files before relying on it, and compare with `readpst` (libpst) for any file it rejects |
 | `.ics`, Google Takeout | `icalendar` + `recurring-ical-events` | Replaces the prototype's own parser |
-| Email from ePADD | ePADD export (format to be confirmed) | Lets restriction decisions made in ePADD carry over (see open questions) |
+| Email | ePADD Processing Module exports | Restrictions are decided once, in ePADD. See below |
 | Constituent correspondence | IQViewer output | Phase 5 |
 
 Each source reader produces the same item records, so the rest of the system
 does not depend on where an item came from.
+
+**Email from ePADD.** Email is processed in ePADD as it is now, and
+CollectionViewer imports the result instead of reading mailboxes itself.
+Messages with a restriction label are left out when ePADD exports a
+collection from its Processing Module to its Delivery Module, so restricted
+email never reaches CollectionViewer. The Processing Module can also export
+messages as MBOX, attachments, entities and correspondents. The import reads:
+
+| From ePADD | Becomes |
+| --- | --- |
+| Non-restricted messages (MBOX) | Email items, with folder, sender, recipients, date and body |
+| Message attachments | File records linked to their message |
+| Correspondents (address book) | People, with ePADD's merged names and addresses, so calendar attendees match the same people |
+| Entities | Suggested subjects and mentioned people |
+
+Which ePADD export to take (the Delivery Module package or MBOX of
+non-restricted messages), and whether ePADD labels can carry reading-room and
+remote-access levels, need checking against the current ePADD release.
+Outlook files in a collection are still read directly for their **calendar**
+folders, since ePADD handles email messages, not calendar items; their mail
+folders are skipped so email has one source.
+
+## Files and Preservica
+
+Preservica keeps every file for the long term; CollectionViewer does not keep
+its own permanent copies.
+
+- The original `.pst`, `.ics` and ePADD exports are ingested into Preservica
+  as part of the accession, before processing.
+- Attachments and documents are stored in Preservica as assets with an
+  **Access** representation (PDF, image or audio-visual access copy) beside
+  the preservation master, by Preservica's normalization policies.
+- CollectionViewer retrieves access copies through the Preservica Entity
+  API: an asset's representations, then its content objects, generations and
+  bitstreams, then the bitstream content. The `pyPreservica` library wraps
+  these calls. BlackLight already signs in to the same APIs.
+- Retrieved copies go into a cache (local disk on campus, S3 on AWS) and are
+  served only through CollectionViewer after the permission check. The cache
+  can be emptied at any time and refilled from Preservica.
+- The Content API's download returns files only from storage that is near-line
+  or faster, so access copies should be kept on such storage.
+- Where Preservica has no access copy for a format, CollectionViewer makes a
+  preview (LibreOffice to PDF) into its cache. Adding those previews back to
+  Preservica as Access representations is possible but writes to the
+  repository, so it is an option for the archivists to approve, not a default.
+
+Preservica accounts:
+
+| Account | Sees | Used by |
+| --- | --- | --- |
+| BlackLight's (exists) | Public security tags only | BlackLight ingest |
+| CollectionViewer reader (new) | The security tags of collections being processed or opened to researchers | CollectionViewer workers and file cache |
+
+CollectionViewer keeps for the long term only what Preservica does not: the
+database (people merges, approved headings, restrictions, review history,
+audit log) and the Solr index, which can be rebuilt from the database.
 
 ## Data model (PostgreSQL)
 
@@ -92,7 +159,7 @@ does not depend on where an item came from.
 | `item` | id, collection, source (calendar, email, file, iq), title, start, end, all-day, time zone, body text, source record (raw VEVENT or message headers), series id, is_override, status |
 | `person` | id, collection, display name, emails[], authority URI (empty in version 1), review state |
 | `participation` | item, person, role (organizer, attendee, sender, recipient, cc, mentioned), response |
-| `file` | id, collection, name, media type, size, sha256, storage key, preview key, extracted-text key, capture (embedded, attachment, Takeout, not captured) |
+| `file` | id, collection, name, media type, size, sha256, Preservica asset ref, representation, content object, generation, bitstream, cache key, extracted-text key, capture (embedded, attachment, Takeout, ePADD, not captured) |
 | `item_file` | item, file |
 | `subject` | item, LCSH heading, URI, source (rule, model, archivist), review state |
 | `restriction` | target (collection, item, field, file, person), reason, until date, set by |
@@ -127,13 +194,31 @@ Restricted fields are left out of the researcher-facing document altogether,
 not hidden in the page. Staff searches use a second request handler that can
 see everything.
 
+## Stack
+
+**Blacklight 9 on Rails for the web app, Python for processing.**
+
+- **Long term:** one web framework shared with BlackLight, so the same staff,
+  components (breadcrumbs, media preview, map) and Solr knowledge serve both
+  sites. Blacklight is maintained by a large library community; a custom
+  Python web app would be maintained by UNI alone.
+- **Performance:** search speed comes from Solr, not the web framework; both
+  sites use the same Solr version and tuning. The heavy work (reading
+  mailboxes, extracting text, building previews) runs in Python workers off
+  the web request path, using the same libraries as BlackLight and IQViewer.
+- **Sign-in:** Rails has mature SAML support for UNI single sign-on
+  (Devise with OmniAuth SAML).
+- **Custom parts:** the bento results page, processing screens and person
+  pages are Rails components over Solr queries; Blacklight has no bento view
+  of its own.
+
 ## Access
 
 | Role | Signs in with | Sees |
 | --- | --- | --- |
 | Archivist | UNI single sign-on | Everything; processing screens; restriction and export controls |
-| Reading-room researcher | UNI single sign-on or a reading-room account, from reading-room network addresses | `open` and `reading_room` items; restricted ones as date-only "Restricted entry" |
-| Remote researcher (optional) | UNI single sign-on, approved per collection | `open` items only |
+| Reading-room researcher | UNI single sign-on, from reading-room network addresses | `open` and `reading_room` items; restricted ones as date-only "Restricted entry" |
+| Remote researcher | UNI single sign-on, approved per collection | `open` items only |
 | Public | | Nothing here; uses BlackLight |
 
 Rules:
@@ -166,26 +251,40 @@ Rules:
 
 ## Deployment
 
-Docker Compose, like BlackLight: `web` (Rails), `worker` (Python jobs), `solr`,
-`postgres`, `tika`, `libreoffice`. Nightly database backups and a reindex
-command that rebuilds Solr from PostgreSQL. Collections are processed one at a
-time; reprocessing one leaves the others untouched.
+The same containers run in both places: `web` (Rails), `worker` (Python jobs),
+`solr`, `postgres`, `tika`, `libreoffice`. A reindex command rebuilds Solr from
+PostgreSQL. Collections are processed one at a time; reprocessing one leaves
+the others untouched.
+
+| | Campus server (first) | AWS (later, alongside BlackLight) |
+| --- | --- | --- |
+| Containers | Docker Compose, like BlackLight | Amazon ECS, or Docker Compose on EC2 to begin with |
+| Database | PostgreSQL container, nightly backups | Amazon RDS for PostgreSQL |
+| Search | Solr container | Solr on EC2, sharing the version and configset approach with BlackLight |
+| File cache | Local disk | S3 bucket next to BlackLight's access copies, private |
+| Sign-in | UNI single sign-on (SAML) | Same identity provider; only the service address changes |
+| Preservica | Entity API over the internet | Same |
+| Reading-room limit | Campus reading-room network addresses | Same addresses, checked in the app |
+
+To make the move simple, nothing depends on the campus server itself:
+settings come from environment variables, the file cache is replaceable, and
+the database moves with a dump and restore. The move is a phase of its own.
 
 ## Phases
 
 | Phase | Scope | Done when |
 | --- | --- | --- |
-| 1. Ingest and storage | Source readers, PostgreSQL, file storage, Solr core, ingest report, reindex | Event and message counts match the donor accounts for two real collections |
+| 1. Ingest and storage | Calendar readers, ePADD import, PostgreSQL, Preservica retrieval and file cache, Solr core, ingest report, reindex | Event counts match the donor accounts and message counts match ePADD for two real collections |
 | 2. Processing and restrictions | Processing screens, people merges, subject review, restrictions, audit | An archivist processes one collection end to end, and no restricted item appears in researcher search, counts or downloads |
-| 3. Researcher interface | Sign-in, bento, source lists, records, related items, person pages, dashboard | Usability tests with three researchers; WCAG 2.1 AA audit, as for BlackLight |
+| 3. Researcher interface | UNI single sign-on, reading-room and remote roles, bento, source lists, records, related items, person pages, dashboard | Usability tests with three researchers, including a remote one; WCAG 2.1 AA audit, as for BlackLight |
 | 4. BlackLight export | Public batch and hand-off links (BlackLight pull request #39) | A processed calendar appears in BlackLight with a working "Browse this calendar" link |
-| 5. More sources | Constituent correspondence (IQViewer), ePADD email, other files | Chosen after phase 3 |
+| 5. Move to AWS | Containers, database, Solr and file cache moved beside BlackLight | Same tests as phases 1 to 3 pass on AWS; campus server retired |
+| 6. More sources | Constituent correspondence (IQViewer), other files | Chosen after phase 3 |
 
-## Open decisions
+## Open questions
 
-- [ ] Who uses it: staff only, reading-room researchers, or approved remote researchers?
-- [ ] Hosting: campus servers, or AWS alongside BlackLight's S3 and IIIF pieces?
-- [ ] Sign-in: UNI single sign-on, and who approves the connection?
-- [ ] Staffing: a second Rails app, or a lighter Python-only web app if Rails capacity is short?
-- [ ] Email: read mailboxes directly, or take ePADD's processed output so restrictions are decided once?
-- [ ] Retention: how long working copies and previews are kept once a collection is approved.
+- [ ] Which ePADD export to import (Delivery Module package or MBOX of non-restricted messages), and can ePADD labels carry reading-room and remote access levels?
+- [ ] Which Preservica normalization policies produce access copies for the attachment formats in these collections, and is that storage near-line or faster?
+- [ ] Who approves the CollectionViewer reader account in Preservica, and which security tags it may see?
+- [ ] Who approves the SAML connection to UNI single sign-on, and which campus attributes identify staff and reading-room users?
+- [ ] Should previews CollectionViewer makes be added back to Preservica as Access representations?
