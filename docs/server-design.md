@@ -106,14 +106,29 @@ documentation warns may change between releases and which stops working if
 its files are renamed or normalized. So CollectionViewer does not parse it
 directly. Instead:
 
-1. A small **ePADD reader** command, written in Java against ePADD's own
-   open-source libraries (Apache-2.0), opens the package the way the Delivery
-   Module does and writes JSON lines: messages, attachments, labels,
-   correspondents (the address book) and entities.
-2. The reader is pinned to the ePADD release that made the package, and is
-   tested again when UNI upgrades ePADD.
+1. A small **ePADD reader** command is added to UNI's ePADD fork,
+   [rodlibrary/ePADD](https://github.com/rodlibrary/ePADD). It opens the
+   package the way the Delivery Module does and writes JSON lines: messages,
+   attachments, labels, correspondents (the address book) and entities.
+2. Living in the fork, it is built and released with the same ePADD code that
+   made the package, so the two cannot drift apart; when UNI updates the fork
+   from upstream ePADD, the reader's tests run with it.
 3. The original package is preserved in Preservica unchanged; the JSON is a
    derivative that can be regenerated.
+
+The fork's code shows this is a small addition rather than a new parser:
+
+| Need | Already in the fork |
+| --- | --- |
+| Open a package without the web interface | `ArchiveReaderWriter.readArchiveIfPresent(dir, mode)` loads the archive from its session file; `edu.stanford.epadd.StandaloneIngestion` is an existing headless command to model the reader on |
+| Messages and bodies | `Archive.getAllDocs()` (each an `EmailDocument`) and `Archive.getContents(doc, originalContentOnly)` |
+| Attachments | `Archive.getBlobStore()` and `getContentsOfAttachment(name)` |
+| Correspondents | `Archive.getAddressBook()` |
+| Labels | `Archive.getLabelManager()`; label definitions are already kept as `label-info.json` with a document-to-label CSV |
+
+The session file is a serialized Java object and the message text sits in
+Lucene indexes, which is why the reader has to use ePADD's own classes rather
+than read the files directly.
 
 | From the package | Becomes |
 | --- | --- |
@@ -321,7 +336,8 @@ the database moves with a dump and restore. The move is a phase of its own.
 
 ## Open questions
 
-- [ ] Can the ePADD reader load a Delivery Module package with ePADD's own libraries, and which ePADD release does UNI run? (First task of phase 1.)
+- [ ] Which upstream ePADD release is the fork based on, and how often is it updated from upstream? (The reader is built against it; first task of phase 1.)
+- [ ] Should the reader go on its own branch of the fork, or into the fork's main line so it ships with every ePADD build UNI makes?
 - [ ] Can ePADD labels carry reading-room and remote access levels, or are those set in CollectionViewer for email too?
 - [ ] How does the Security Request System expose permissions: attributes in the single sign-on response, an API or database view, or only through its own screens?
 - [ ] Can the Security Request System record per-collection approvals for remote researchers, and who grants them?
