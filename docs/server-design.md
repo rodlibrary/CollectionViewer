@@ -1,6 +1,6 @@
 # Server version (design)
 
-Draft for review, December 2026. Decisions recorded 22 December 2026.
+Draft for review, December 2026. Decisions recorded 22 December 2026; ePADD, Preservica and sign-in details added the same day.
 
 The server version turns the browser prototype (`index.html`) into a service
 that archivists use to process born-digital collections and that researchers
@@ -21,9 +21,10 @@ described in its `docs/calendar-collections.md`.
 | --- | --- | --- |
 | Users | Staff, reading-room researchers and remote researchers | All three roles in [Access](#access) are built; remote access is approved per collection |
 | Hosting | Campus server first, then AWS alongside BlackLight's S3 and IIIF | Everything runs in containers with no campus-only dependencies (see [Deployment](#deployment)) |
-| Sign-in | UNI single sign-on | SAML sign-in for every role; no local passwords |
+| Sign-in | UNI single sign-on, through the library's Security Request System | Identity and permissions come from the Security Request System; CollectionViewer keeps no user lists or passwords (see [Access](#access)) |
 | Stack | Whatever is best long term and for performance | Blacklight 9 on Rails for the web app, Python for processing (see [Stack](#stack)) |
-| Email | ePADD's processed output | Restrictions on email are decided once, in ePADD (see [Reading the sources](#reading-the-sources)) |
+| Email | ePADD's Delivery Module package | Restrictions on email are decided once, in ePADD (see [Reading the sources](#reading-the-sources)) |
+| Access copies | Preservica creates them for the collections' file formats | CollectionViewer previews only what Preservica cannot render |
 | Retention | Long term | Preservica holds every file; CollectionViewer keeps its database and index, and only a cache of access copies (see [Files and Preservica](#files-and-preservica)) |
 
 ## At a glance
@@ -95,22 +96,54 @@ Each source reader produces the same item records, so the rest of the system
 does not depend on where an item came from.
 
 **Email from ePADD.** Email is processed in ePADD as it is now, and
-CollectionViewer imports the result instead of reading mailboxes itself.
-Messages with a restriction label are left out when ePADD exports a
-collection from its Processing Module to its Delivery Module, so restricted
-email never reaches CollectionViewer. The Processing Module can also export
-messages as MBOX, attachments, entities and correspondents. The import reads:
+CollectionViewer imports the **Delivery Module package** that the Processing
+Module exports. Messages with a restriction label are left out of that export,
+so restricted email never reaches CollectionViewer.
 
-| From ePADD | Becomes |
+The package is ePADD's own working format, not an interchange format: a folder
+of message blobs, attachments, search indexes and session files, which ePADD's
+documentation warns may change between releases and which stops working if
+its files are renamed or normalized. So CollectionViewer does not parse it
+directly. Instead:
+
+1. A small **ePADD reader** command is added to UNI's ePADD fork,
+   [rodlibrary/ePADD](https://github.com/rodlibrary/ePADD), which is based on
+   the ePADD 11.1.6 release and builds with Java 11, Maven and Ant. It opens the
+   package the way the Delivery Module does and writes JSON lines: messages,
+   attachments, labels, correspondents (the address book) and entities.
+2. Living in the fork, it is built and released with the same ePADD code that
+   made the package, so the two cannot drift apart; when UNI updates the fork
+   from upstream ePADD, the reader's tests run with it.
+3. The original package is preserved in Preservica unchanged; the JSON is a
+   derivative that can be regenerated.
+
+A first version is in [rodlibrary/ePADD pull request #1](https://github.com/rodlibrary/ePADD/pull/1) (`edu.stanford.epadd.collectionviewer.DeliveryExport`, documented in `docs/collectionviewer-export.md` there); it still needs a build and a test against a real package. It uses these parts of the fork:
+
+| Need | Already in the fork |
 | --- | --- |
-| Non-restricted messages (MBOX) | Email items, with folder, sender, recipients, date and body |
-| Message attachments | File records linked to their message |
+| Open a package without the web interface | `ArchiveReaderWriter.readArchiveIfPresent(dir, mode)` loads the archive from its session file; `edu.stanford.epadd.StandaloneIngestion` is an existing headless command to model the reader on |
+| Messages and bodies | `Archive.getAllDocs()` (each an `EmailDocument`) and `Archive.getContents(doc, originalContentOnly)` |
+| Attachments | `Archive.getBlobStore()` and `getContentsOfAttachment(name)` |
+| Correspondents | `Archive.getAddressBook()` |
+| Labels | `Archive.getLabelManager()`; label definitions are already kept as `label-info.json` with a document-to-label CSV |
+
+The session file is a serialized Java object and the message text sits in
+Lucene indexes, which is why the reader has to use ePADD's own classes rather
+than read the files directly.
+
+| From the package | Becomes |
+| --- | --- |
+| Messages | Email items, with folder, sender, recipients, date, body and labels |
+| Attachments | File records linked to their message, with the access copy fetched from Preservica |
 | Correspondents (address book) | People, with ePADD's merged names and addresses, so calendar attendees match the same people |
 | Entities | Suggested subjects and mentioned people |
+| Labels other than restriction labels | Facet values, and possibly access levels (see open questions) |
 
-Which ePADD export to take (the Delivery Module package or MBOX of
-non-restricted messages), and whether ePADD labels can carry reading-room and
-remote-access levels, need checking against the current ePADD release.
+Building and testing the reader is the first task of phase 1, since the rest
+of the email import depends on it. If it proves impractical, the fallback is
+the Processing Module's MBOX and correspondent exports from the same
+processing session, which carry the same restriction decisions.
+
 Outlook files in a collection are still read directly for their **calendar**
 folders, since ePADD handles email messages, not calendar items; their mail
 folders are skipped so email has one source.
@@ -124,7 +157,8 @@ its own permanent copies.
   as part of the accession, before processing.
 - Attachments and documents are stored in Preservica as assets with an
   **Access** representation (PDF, image or audio-visual access copy) beside
-  the preservation master, by Preservica's normalization policies.
+  the preservation master. Preservica already creates access copies for the
+  file formats in these collections.
 - CollectionViewer retrieves access copies through the Preservica Entity
   API: an asset's representations, then its content objects, generations and
   bitstreams, then the bitstream content. The `pyPreservica` library wraps
@@ -144,7 +178,7 @@ Preservica accounts:
 | Account | Sees | Used by |
 | --- | --- | --- |
 | BlackLight's (exists) | Public security tags only | BlackLight ingest |
-| CollectionViewer reader (new) | The security tags of collections being processed or opened to researchers | CollectionViewer workers and file cache |
+| CollectionViewer reader (new, requested through the Security Request System) | The security tags of collections being processed or opened to researchers | CollectionViewer workers and file cache |
 
 CollectionViewer keeps for the long term only what Preservica does not: the
 database (people merges, approved headings, restrictions, review history,
@@ -206,27 +240,55 @@ see everything.
   sites use the same Solr version and tuning. The heavy work (reading
   mailboxes, extracting text, building previews) runs in Python workers off
   the web request path, using the same libraries as BlackLight and IQViewer.
-- **Sign-in:** Rails has mature SAML support for UNI single sign-on
-  (Devise with OmniAuth SAML).
+- **Sign-in:** Rails connects to single sign-on through OmniAuth, which
+  supports both SAML and OpenID Connect, whichever the Security Request System
+  uses.
 - **Custom parts:** the bento results page, processing screens and person
   pages are Rails components over Solr queries; Blacklight has no bento view
   of its own.
 
 ## Access
 
-| Role | Signs in with | Sees |
+Sign-in and permissions come from the library's **Security Request System**,
+which already creates user permissions and handles single sign-on alongside
+Preservica. CollectionViewer asks it who a user is and what they may see, and
+keeps no user lists, roles or passwords of its own.
+
+| Role | Granted in the Security Request System as | Sees |
 | --- | --- | --- |
-| Archivist | UNI single sign-on | Everything; processing screens; restriction and export controls |
-| Reading-room researcher | UNI single sign-on, from reading-room network addresses | `open` and `reading_room` items; restricted ones as date-only "Restricted entry" |
-| Remote researcher | UNI single sign-on, approved per collection | `open` items only |
+| Archivist | Staff permission for CollectionViewer | Everything; processing screens; restriction and export controls |
+| Reading-room researcher | Reading-room permission, used from reading-room network addresses | `open` and `reading_room` items; restricted ones as date-only "Restricted entry" |
+| Remote researcher | Per-collection approval | `open` items in the approved collections only |
 | Public | | Nothing here; uses BlackLight |
+
+**Connection: the sign-in carries the permissions.** When a user signs in
+through the Security Request System, the sign-in response itself tells
+CollectionViewer their roles and approved collections (as SAML attributes or
+OpenID Connect claims, whichever the system uses). CollectionViewer reads
+them at every sign-in and keeps them only for the session, so:
+
+- there is no separate permissions lookup, sync job or copy of user data;
+- a role or approval granted or removed in the Security Request System takes
+  effect at the user's next sign-in, and sessions are kept short (a few hours)
+  so a removed approval does not linger;
+- the audit log records the identity and roles exactly as the sign-in gave them.
+
+What has to be agreed with the Security Request System's maintainers:
+
+| Item | Proposed |
+| --- | --- |
+| User identifier | The stable campus ID, not the email address |
+| Roles | `collectionviewer-staff`, `collectionviewer-readingroom`, `collectionviewer-remote` |
+| Approved collections | A list of collection identifiers for remote researchers (the ArchivesSpace resource identifiers, so both systems use the same names) |
+| Approval end date | Included where the system records one, so access stops on that date even mid-session |
 
 Rules:
 
 - Restrictions are applied in Solr filters and again when files are served.
 - Facet counts and related-item lists are computed after filtering, so a count of 1 never points to a hidden item.
-- Every view of a restricted item by staff, and every change to a restriction, is written to the audit log.
+- Every view of a restricted item by staff, and every change to a restriction, is written to the audit log, with the user identity from the Security Request System.
 - Attendee and correspondent email addresses are hidden from researchers unless a collection's policy allows them.
+- When a remote researcher's approval ends in the Security Request System, their access ends at their next sign-in, or on its end date if the sign-in carries one.
 
 ## Archivist workflow
 
@@ -262,7 +324,7 @@ the others untouched.
 | Database | PostgreSQL container, nightly backups | Amazon RDS for PostgreSQL |
 | Search | Solr container | Solr on EC2, sharing the version and configset approach with BlackLight |
 | File cache | Local disk | S3 bucket next to BlackLight's access copies, private |
-| Sign-in | UNI single sign-on (SAML) | Same identity provider; only the service address changes |
+| Sign-in | Security Request System single sign-on | Same; only the service address registered with it changes |
 | Preservica | Entity API over the internet | Same |
 | Reading-room limit | Campus reading-room network addresses | Same addresses, checked in the app |
 
@@ -274,17 +336,20 @@ the database moves with a dump and restore. The move is a phase of its own.
 
 | Phase | Scope | Done when |
 | --- | --- | --- |
-| 1. Ingest and storage | Calendar readers, ePADD import, PostgreSQL, Preservica retrieval and file cache, Solr core, ingest report, reindex | Event counts match the donor accounts and message counts match ePADD for two real collections |
+| 1. Ingest and storage | ePADD reader (first), calendar readers, PostgreSQL, Preservica retrieval and file cache, Solr core, ingest report, reindex | Event counts match the donor accounts and message counts match ePADD for two real collections |
 | 2. Processing and restrictions | Processing screens, people merges, subject review, restrictions, audit | An archivist processes one collection end to end, and no restricted item appears in researcher search, counts or downloads |
-| 3. Researcher interface | UNI single sign-on, reading-room and remote roles, bento, source lists, records, related items, person pages, dashboard | Usability tests with three researchers, including a remote one; WCAG 2.1 AA audit, as for BlackLight |
+| 3. Researcher interface | Security Request System sign-in and permissions, reading-room and remote roles, bento, source lists, records, related items, person pages, dashboard | Usability tests with three researchers, including a remote one; WCAG 2.1 AA audit, as for BlackLight |
 | 4. BlackLight export | Public batch and hand-off links (BlackLight pull request #39) | A processed calendar appears in BlackLight with a working "Browse this calendar" link |
 | 5. Move to AWS | Containers, database, Solr and file cache moved beside BlackLight | Same tests as phases 1 to 3 pass on AWS; campus server retired |
 | 6. More sources | Constituent correspondence (IQViewer), other files | Chosen after phase 3 |
 
 ## Open questions
 
-- [ ] Which ePADD export to import (Delivery Module package or MBOX of non-restricted messages), and can ePADD labels carry reading-room and remote access levels?
-- [ ] Which Preservica normalization policies produce access copies for the attachment formats in these collections, and is that storage near-line or faster?
-- [ ] Who approves the CollectionViewer reader account in Preservica, and which security tags it may see?
-- [ ] Who approves the SAML connection to UNI single sign-on, and which campus attributes identify staff and reading-room users?
+- [ ] How often is the fork (based on ePADD 11.1.6) updated from upstream ePADD? The reader's tests should run at each update.
+- [ ] Should the reader go on its own branch of the fork, or into the fork's main line so it ships with every ePADD build UNI makes?
+- [ ] Can ePADD labels carry reading-room and remote access levels, or are those set in CollectionViewer for email too?
+- [ ] Does the Security Request System sign in with SAML or OpenID Connect, and can it send the attribute names, roles and collection identifiers proposed under [Access](#access)?
+- [ ] Can the Security Request System record per-collection approvals for remote researchers, and who grants them?
+- [ ] Who requests the CollectionViewer reader account in Preservica through the Security Request System, and which security tags it may see?
+- [ ] Is the storage holding Preservica's access copies near-line or faster, as the Content API download requires?
 - [ ] Should previews CollectionViewer makes be added back to Preservica as Access representations?
